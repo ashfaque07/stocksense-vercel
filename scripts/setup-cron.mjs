@@ -8,7 +8,8 @@
 // Reads from .env (never printed): CRONJOB_API_KEY (cron-job.org Console > Settings), APP_URL (your
 // production URL, https), CRON_SECRET (must equal the CRON_SECRET set in Vercel).
 
-import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const API = 'https://api.cron-job.org'
 const TIMEZONE = 'Asia/Kolkata'
@@ -167,7 +168,7 @@ async function main() {
   const args = process.argv.slice(2)
   try {
     try {
-      process.loadEnvFile('.env') // Node 20.12+; variables already set in the shell win
+      process.loadEnvFile(join(dirname(fileURLToPath(import.meta.url)), '..', '.env')) // Node 20.12+; variables already set in the shell win
     } catch {
       // no .env file: use the shell environment
     }

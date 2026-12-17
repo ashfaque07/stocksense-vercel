@@ -48,8 +48,8 @@ Set `AUTO_TRADE_ENABLED=true` to let the scheduler trade; `AUTO_TRADE_MODE=live`
 
 Groww only accepts calls from an IP address registered with it, and Vercel has no fixed outbound IP. So every Groww call goes through a small relay, `relay/groww-relay.cjs`, on a server with a fixed public IP (for example your Oracle VM). You register that IP with Groww; Groww then only ever sees the relay.
 
-1. Copy `relay/groww-relay.cjs` to the server (Node 18+, no packages needed) and run it: `RELAY_SECRET=<long random string> pm2 start groww-relay.cjs --name groww-relay` (or `node groww-relay.cjs`). It listens on port 3000; `PORT` and `HOST` change that.
-2. Put it behind **HTTPS** (Caddy, nginx or a Cloudflare Tunnel) and open only that port. The requests carry users' Groww access tokens, so the app refuses a plain `http://` relay (except on localhost for testing).
+1. Set `RELAY_SSH_HOST` (`user@host`), `RELAY_SSH_KEY` (path to the private key file) and `GROWW_RELAY_SECRET` (a long random string) in `.env`, then run `npm run relay:deploy`. It uploads `relay/groww-relay.cjs`, syntax-checks it on the VM, starts it under pm2 as `groww-relay` (port 3001, listening on 127.0.0.1 only) and probes it. It never touches an existing `upstox-relay`. `npm run relay:status` re-runs the probe. (By hand instead: `RELAY_SECRET=<same string> PORT=3001 HOST=127.0.0.1 pm2 start groww-relay.cjs --name groww-relay`; Node 18+, no packages.)
+2. Put it behind **HTTPS** (Caddy, nginx or a Cloudflare Tunnel) pointing at `127.0.0.1:3001`, and open only that HTTPS port. The requests carry users' Groww access tokens, so the app refuses a plain `http://` relay (except on localhost for testing).
 3. Register the server's public IP with Groww for each user's API key.
 4. In Vercel set `GROWW_RELAY_URL` (the https address) and `GROWW_RELAY_SECRET` (the same string as `RELAY_SECRET`), then redeploy.
 

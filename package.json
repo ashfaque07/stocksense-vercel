@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "cron:setup": "node scripts/setup-cron.mjs",
     "cron:status": "node scripts/setup-cron.mjs --status",
-    "cron:remove": "node scripts/setup-cron.mjs --remove"
+    "cron:remove": "node scripts/setup-cron.mjs --remove",
+    "relay:deploy": "node scripts/deploy-relay.mjs",
+    "relay:status": "node scripts/deploy-relay.mjs --status"
   },
   "engines": {
     "node": ">=20.12"
