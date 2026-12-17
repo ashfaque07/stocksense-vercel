@@ -1,14 +1,13 @@
-// Settings: admin key, trade limits, and the Off / Paper / Live choice for each strategy.
+// Settings: account, Groww login, trade limits, Telegram alerts and the Off / Paper / Live choice
+// for each strategy. Everything here belongs to the signed-in user.
 
 import { useCallback, useEffect, useState } from 'react'
-import { fetchTrades, saveStrategyMode, saveTradeConfig, saveAlertSettings } from '../services/tradeApi.js'
+import { fetchTrades, saveStrategyMode, saveTradeConfig, saveAlertSettings, saveGrowwCredentials } from '../services/tradeApi.js'
 import { isMockEnabled } from '../mocks/flag.js'
 import { STRATEGIES } from '../strategies/index.js'
 import { ICONS } from '../constants/ui.js'
 import SegmentedControl from './common/SegmentedControl.jsx'
 import Toast from './common/Toast.jsx'
-
-const KEY_STORAGE = 'tradeAdminKey'
 
 // Same ranges the server enforces, so mistakes are caught before saving.
 const LIMIT_FIELDS = [
@@ -19,40 +18,39 @@ const LIMIT_FIELDS = [
 ]
 const toDraft = (cfg) => Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, cfg?.[f.key] == null ? '' : String(cfg[f.key])]))
 
-export default function Settings() {
-  const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem(KEY_STORAGE) || '')
-  const [keyDraft, setKeyDraft] = useState(adminKey)
+export default function Settings({ user, onLogout }) {
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [limits, setLimits] = useState(() => toDraft(null))
+  const [groww, setGroww] = useState({ apiKey: '', apiSecret: '' })
+  const [chatDraft, setChatDraft] = useState('')
 
   const notify = (text, tone = 'success') => setNotice({ id: Date.now(), text, tone })
   const closeNotice = useCallback(() => setNotice(null), [])
 
-  const canCall = !!adminKey || isMockEnabled()
-
   const load = useCallback(async () => {
-    if (!canCall) return
     setLoadError('')
     try {
-      setStatus(await fetchTrades(adminKey))
+      setStatus(await fetchTrades())
     } catch (err) {
       setStatus(null)
       setLoadError(err.message)
     }
-  }, [adminKey, canCall])
+  }, [])
 
   useEffect(() => {
-    sessionStorage.setItem(KEY_STORAGE, adminKey)
     load()
-  }, [adminKey, load])
+  }, [load])
 
-  // Fill the limit boxes from the server's values whenever they load or change.
+  // Fill the boxes from the server's values whenever they load or change.
   useEffect(() => {
     if (status?.config) setLimits(toDraft(status.config))
   }, [status?.config])
+  useEffect(() => {
+    setChatDraft(status?.alerts?.chatId || '')
+  }, [status?.alerts?.chatId])
 
   const limitProblem = (() => {
     for (const f of LIMIT_FIELDS) {
@@ -65,14 +63,6 @@ export default function Settings() {
     return ''
   })()
   const limitsChanged = !!status?.config && LIMIT_FIELDS.some((f) => Number(limits[f.key]) !== Number(status.config[f.key]))
-
-  const saveLimits = async () => {
-    if (limitProblem) return notify(limitProblem, 'error')
-    if (liveEnabled && !window.confirm('Change the trade limits? They apply to new entries, including live orders.')) return
-    const payload = Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, Number(limits[f.key])]))
-    const out = await act(() => saveTradeConfig(adminKey, payload), 'Trade limits saved. They apply to new entries.')
-    if (out?.config) setStatus((s) => ({ ...s, config: { ...s?.config, ...out.config } }))
-  }
 
   const act = async (fn, okText) => {
     setBusy(true)
@@ -88,34 +78,35 @@ export default function Settings() {
     }
   }
 
-  const verifyKey = async () => {
-    setBusy(true)
-    setLoadError('')
-    try {
-      const result = await fetchTrades(keyDraft)
-      setAdminKey(keyDraft)
-      setStatus(result)
-      notify('Admin key verified. Server is live.')
-    } catch (err) {
-      setStatus(null)
-      setAdminKey('') // a rejected key must not leave an older saved key in use
-      notify(err.message, 'error')
-    } finally {
-      setBusy(false)
+  const saveLimits = async () => {
+    if (limitProblem) return notify(limitProblem, 'error')
+    if (liveEnabled && !window.confirm('Change the trade limits? They apply to new entries, including live orders.')) return
+    const payload = Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, Number(limits[f.key])]))
+    const out = await act(() => saveTradeConfig(payload), 'Trade limits saved. They apply to new entries.')
+    if (out?.config) setStatus((s) => ({ ...s, config: { ...s?.config, ...out.config } }))
+  }
+
+  const saveGrowwLogin = async () => {
+    const out = await act(() => saveGrowwCredentials(groww), 'Groww login saved.')
+    if (!out) return
+    setGroww({ apiKey: '', apiSecret: '' })
+    setStatus((s) => ({ ...s, growwCredentials: out.growwCredentials }))
+    if (out.growwCredentials?.tokenError) {
+      notify(`Saved, but Groww did not accept it yet: ${out.growwCredentials.tokenError}`, 'error')
     }
   }
 
   const changeMode = async (strategy, mode) => {
     const previous = status?.strategyModes?.[strategy.id] || 'paper'
     if (previous === mode) return
-    if (mode === 'live' && !window.confirm(`Switch ${strategy.name} to LIVE? It will place real Groww orders.`)) return
+    if (mode === 'live' && !window.confirm(`Switch ${strategy.name} to LIVE? It will place real orders on your Groww account.`)) return
 
     // Show the choice immediately; roll back if the server rejects it.
     const setLocal = (value) =>
       setStatus((s) => ({ ...s, strategyModes: { ...s?.strategyModes, [strategy.id]: value } }))
     setLocal(mode)
     try {
-      await saveStrategyMode(adminKey, strategy.id, mode)
+      await saveStrategyMode(strategy.id, mode)
       notify(`${strategy.name} set to ${mode}.`)
     } catch (err) {
       setLocal(previous)
@@ -125,6 +116,7 @@ export default function Settings() {
 
   const liveEnabled = !!status?.liveEnabled
   const alerts = status?.alerts
+  const growwSaved = !!status?.growwCredentials?.configured
 
   // Applies a patch to the alert settings; rolls back if the server rejects it.
   const changeAlerts = async (patch, okText) => {
@@ -134,7 +126,7 @@ export default function Settings() {
       alerts: { ...s?.alerts, ...patch, strategies: { ...s?.alerts?.strategies, ...patch.strategies } }
     }))
     try {
-      const out = await saveAlertSettings(adminKey, patch)
+      const out = await saveAlertSettings(patch)
       setStatus((s) => ({ ...s, alerts: out.alerts }))
       notify(okText)
     } catch (err) {
@@ -142,26 +134,26 @@ export default function Settings() {
       notify(err.message, 'error')
     }
   }
-  // Verified only while the key in the box is the one the server accepted.
-  const verified = !!status && !loadError && keyDraft === adminKey
-  // Controls unlock only once the server has accepted the key in the box (demo mode excepted).
-  const unlocked = verified || isMockEnabled()
+
+  const loaded = !!status && !loadError
+  const unlocked = loaded || isMockEnabled()
 
   return (
     <section className="at">
       {isMockEnabled() && (
         <p className="set-warn" role="note">
-          <span aria-hidden="true">{ICONS.warning}</span> Demo mode is on: no real server is used and any admin key is accepted.
+          <span aria-hidden="true">{ICONS.warning}</span> Demo mode is on: no real server is used and nothing is saved.
           Open the app with ?mock=0 to turn it off.
         </p>
       )}
       <div className="at-chips">
-        <span className={`at-chip ${verified ? 'on' : ''}`}>
-          <i className="at-dot" /> {verified ? 'Server live' : 'Not verified'}
+        <span className={`at-chip ${loaded ? 'on' : ''}`}>
+          <i className="at-dot" /> {loaded ? 'Server live' : 'Not connected'}
         </span>
-        {verified && (
+        {loaded && (
           <span className={`at-chip ${liveEnabled ? 'live' : ''}`}>{liveEnabled ? 'Live trading on' : 'Paper only'}</span>
         )}
+        {loaded && <span className={`at-chip ${growwSaved ? 'on' : ''}`}>{growwSaved ? 'Groww login saved' : 'No Groww login'}</span>}
       </div>
 
       {loadError && <p className="error">{loadError}</p>}
@@ -169,26 +161,50 @@ export default function Settings() {
       <div className="set-grid">
       <div className="at-card">
         <h3 className="set-card-title">
-          <span aria-hidden="true">{ICONS.access}</span> Access
+          <span aria-hidden="true">{ICONS.access}</span> Account
         </h3>
         <div className="at-token">
-          <h4>Admin key</h4>
+          <h4>Signed in as</h4>
           <div className="at-token-row">
-            <input
-              id="settings-admin-key"
-              className="at-input"
-              type="password"
-              placeholder="Admin key"
-              aria-label="Admin key"
-              value={keyDraft}
-              onChange={(e) => setKeyDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && verifyKey()}
-            />
-            <button className="at-btn at-btn-primary" onClick={verifyKey} disabled={busy || (!keyDraft && !isMockEnabled())}>
-              Verify
+            <input className="at-input" value={user?.email || ''} aria-label="Signed in as" readOnly />
+            <button className="at-btn" onClick={onLogout}>
+              Sign out
             </button>
           </div>
-          <small>Kept in this browser tab only.</small>
+        </div>
+        <div className="at-token">
+          <h4>Groww API login</h4>
+          {[
+            ['apiKey', 'API key'],
+            ['apiSecret', 'API secret']
+          ].map(([key, label]) => (
+            <div key={key} className="at-token-row">
+              <input
+                id={`settings-groww-${key}`}
+                className="at-input"
+                type="password"
+                autoComplete="off"
+                placeholder={growwSaved ? `${label} saved. Enter a new one to replace` : `Groww ${label}`}
+                aria-label={`Groww ${label}`}
+                value={groww[key]}
+                disabled={!unlocked || busy}
+                onChange={(e) => setGroww((g) => ({ ...g, [key]: e.target.value }))}
+              />
+            </div>
+          ))}
+          <div className="at-token-row">
+            <button
+              className="at-btn at-btn-primary"
+              onClick={saveGrowwLogin}
+              disabled={busy || !unlocked || !groww.apiKey || !groww.apiSecret}
+            >
+              Save Groww login
+            </button>
+          </div>
+          <small>
+            Create the key at groww.in/trade-api/api-keys and approve it there each day. Stored encrypted and never shown
+            again. Used for your prices and orders only.
+          </small>
         </div>
       </div>
 
@@ -203,7 +219,7 @@ export default function Settings() {
             const options = [
               { value: 'off', label: 'Off', disabled: !unlocked },
               { value: 'paper', label: 'Paper', disabled: !unlocked },
-              { value: 'live', label: 'Live', disabled: !unlocked || !liveEnabled || !s.liveCapable }
+              { value: 'live', label: 'Live', disabled: !unlocked || !liveEnabled || !s.liveCapable || !growwSaved }
             ]
             return (
               <li key={s.id} className="set-row">
@@ -226,7 +242,7 @@ export default function Settings() {
           <span aria-hidden="true">{ICONS.info}</span>
           <span>
             <b>Off:</b> no new entries; open trades still exit. <b>Paper:</b> records trades without placing orders.
-            {!unlocked && ' Verify the admin key to change a strategy.'}
+            {!growwSaved && ' Save your Groww login to trade; Live also needs it.'}
             {!liveEnabled && ' Live is unavailable until AUTO_TRADE_MODE=live is set on the server.'}
           </span>
         </p>
@@ -235,12 +251,39 @@ export default function Settings() {
         <h3 className="set-card-title">
           <span aria-hidden="true">{ICONS.info}</span> Telegram alerts
         </h3>
-        <p className="set-sub">Posts symbol, entry, target and stop loss to the channel when a trade is entered.</p>
+        <p className="set-sub">Sends symbol, entry, target and stop loss to your Telegram chat when a trade is entered.</p>
+        <div className="at-token">
+          <h4>Your chat id</h4>
+          <div className="at-token-row">
+            <input
+              id="settings-telegram-chat"
+              className="at-input"
+              placeholder="e.g. 123456789 or @mychannel"
+              aria-label="Telegram chat id"
+              value={chatDraft}
+              disabled={!unlocked || !alerts}
+              onChange={(e) => setChatDraft(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && changeAlerts({ chatId: chatDraft.trim() }, 'Telegram chat id saved.')}
+            />
+            <button
+              className="at-btn at-btn-primary"
+              onClick={() => changeAlerts({ chatId: chatDraft.trim() }, 'Telegram chat id saved.')}
+              disabled={busy || !unlocked || !alerts || chatDraft.trim() === (alerts?.chatId || '')}
+            >
+              Save
+            </button>
+          </div>
+          <small>
+            {alerts?.configured === false
+              ? 'Alerts are unavailable until TELEGRAM_BOT_TOKEN is set on the server.'
+              : 'Message the bot first so it can write to you. Leave empty to turn alerts off.'}
+          </small>
+        </div>
         <ul className="set-list">
           <li className="set-row">
             <div className="set-row-info">
               <b>All alerts</b>
-              <small>{alerts?.configured === false ? 'Set TELEGRAM_BOT_TOKEN and STOCKSENSE_CHANNEL_ID on the server.' : 'Master switch'}</small>
+              <small>Master switch</small>
             </div>
             <SegmentedControl
               id="alerts-enabled"
@@ -309,18 +352,15 @@ export default function Settings() {
         </div>
         <p className="set-note">
           <span aria-hidden="true">{ICONS.info}</span>
-          <span>
-            Daily configured spend = trade price × trades per day × strategies.
-            {!unlocked && ' Verify the admin key to change these.'}
-          </span>
+          <span>Daily configured spend = trade price × trades per day × strategies.</span>
         </p>
       </div>
       </div>
       </div>
 
-      {verified && liveEnabled && (
+      {loaded && liveEnabled && (
         <p className="set-warn" role="note">
-          <span aria-hidden="true">{ICONS.warning}</span> Live mode places real orders. Review strategy modes before changing them.
+          <span aria-hidden="true">{ICONS.warning}</span> Live mode places real orders on your Groww account. Review strategy modes before changing them.
         </p>
       )}
 

@@ -1,25 +1,30 @@
-// Auto-trading API client. Every call needs the admin key (TRADE_ADMIN_KEY).
+// Auto-trading API client. Requests carry the sign-in session cookie automatically.
 
-async function call(path, adminKey, options = {}) {
+export async function call(path, options = {}) {
   const res = await fetch(path, {
     cache: 'no-store',
     ...options,
-    headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }
+    headers: { 'Content-Type': 'application/json' }
   })
   const data = await res.json().catch(() => ({}))
+  if (res.status === 401) {
+    // Session expired or removed: App listens for this and shows the sign-in page.
+    window.dispatchEvent(new Event('auth-expired'))
+  }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`)
   return data
 }
 
-export const fetchTrades = (adminKey) => call('/api/trades', adminKey)
+export const post = (path, body) => call(path, { method: 'POST', body: JSON.stringify(body ?? {}) })
 
-export const runTradeCycle = (adminKey) => call('/api/trade-run', adminKey, { method: 'POST', body: '{}' })
+export const fetchTrades = () => call('/api/trades')
 
-export const saveStrategyMode = (adminKey, strategy, mode) =>
-  call('/api/trade-mode', adminKey, { method: 'POST', body: JSON.stringify({ strategy, mode }) })
+export const runTradeCycle = () => post('/api/trade-run')
 
-export const saveAlertSettings = (adminKey, patch) =>
-  call('/api/trade-alerts', adminKey, { method: 'POST', body: JSON.stringify(patch) })
+export const saveStrategyMode = (strategy, mode) => post('/api/trade-mode', { strategy, mode })
 
-export const saveTradeConfig = (adminKey, config) =>
-  call('/api/trade-config', adminKey, { method: 'POST', body: JSON.stringify(config) })
+export const saveAlertSettings = (patch) => post('/api/trade-alerts', patch)
+
+export const saveTradeConfig = (config) => post('/api/trade-config', config)
+
+export const saveGrowwCredentials = (credentials) => post('/api/trade-credentials', credentials)

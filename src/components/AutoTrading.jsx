@@ -7,7 +7,6 @@ import { buildDummyTradesPayload } from '../mocks/dummyTrades.js'
 import { STRATEGIES, STRATEGY_BY_ID, STRATEGY_FILTERS, strategyOf } from '../strategies/index.js'
 import SegmentedControl from './common/SegmentedControl.jsx'
 
-const KEY_STORAGE = 'tradeAdminKey'
 const fmt = (v) => (v === null || v === undefined ? '-' : Number(v).toFixed(2))
 const rupee = (v) => (v === null || v === undefined ? '-' : `₹${fmt(v)}`)
 const signed = (v) => `${Number(v) >= 0 ? '+' : '-'}₹${fmt(Math.abs(Number(v)))}`
@@ -64,8 +63,6 @@ function Stat({ label, value, sub, tone }) {
 }
 
 export default function AutoTrading() {
-  // The admin key is entered and verified on the Settings page; this page only reads it.
-  const adminKey = sessionStorage.getItem(KEY_STORAGE) || ''
   const [data, setData] = useState(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -80,14 +77,13 @@ export default function AutoTrading() {
       setData(DEMO)
       return
     }
-    if (!adminKey) return
     setError('')
     try {
-      setData(await fetchTrades(adminKey))
+      setData(await fetchTrades())
     } catch (err) {
       setError(err.message)
     }
-  }, [adminKey])
+  }, [])
 
   useEffect(() => {
     load()
@@ -111,7 +107,7 @@ export default function AutoTrading() {
 
   const run = () =>
     act(
-      () => runTradeCycle(adminKey),
+      () => runTradeCycle(),
       (o) => (o.skipped ? `Skipped: ${o.skipped}` : `${o.mode} mode, ${o.results.length} action(s) taken`)
     ).then((o) => {
       if (o) setLastCycle(o.skipped ? `Skipped: ${o.skipped}` : `${o.mode} mode, ${o.results.length} action(s) taken`)
@@ -187,19 +183,16 @@ export default function AutoTrading() {
           </span>
         </div>
         <div className="at-actions">
-          <button className="at-btn" onClick={load} disabled={busy || !adminKey}>
+          <button className="at-btn" onClick={load} disabled={busy}>
             Reload trades
           </button>
-          <button className="at-btn at-btn-primary" onClick={run} disabled={busy || !adminKey}>
+          <button className="at-btn at-btn-primary" onClick={run} disabled={busy}>
             Scan & trade now
           </button>
         </div>
       </header>
 
       {error && <p className="error">{error}</p>}
-      {!adminKey && !DEMO_MODE && (
-        <p className="info">Enter and verify the admin key in Settings to load trades.</p>
-      )}
 
       <div className="at-stats">
         <Stat

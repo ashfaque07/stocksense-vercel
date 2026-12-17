@@ -1,42 +1,30 @@
-// Controller: auto-trading endpoints. They reveal or change real trading data, so every request
-// must carry TRADE_ADMIN_KEY in the `x-admin-key` header.
+// Controller: auto-trading endpoints for the signed-in user. The router has already checked the
+// session, so `userId` is trusted here and every read or write is scoped to it.
 
-import { timingSafeEqual } from 'node:crypto'
-import { AUTO_TRADE } from '../config/index.js'
 import { getTradeStatus, runCycle, setStrategyMode, setTradeConfig } from '../services/tradeService.js'
 import { setAlertSettings } from '../services/alertService.js'
-
-function safeEqual(expected, provided) {
-  const a = Buffer.from(String(expected || ''))
-  const b = Buffer.from(String(provided || ''))
-  return a.length > 0 && a.length === b.length && timingSafeEqual(a, b)
-}
-
-export const isAdmin = (provided) => safeEqual(AUTO_TRADE.adminKey, provided)
+import { saveGrowwCredentials } from '../services/growwClient.js'
+import { safeEqual } from '../utils/crypto.js'
 
 // Vercel Cron calls with `Authorization: Bearer <CRON_SECRET>`.
 export const isCron = (authorization) =>
   !!process.env.CRON_SECRET && safeEqual(`Bearer ${process.env.CRON_SECRET}`, authorization)
 
-// kind: 'status' | 'run' | 'mode' | 'config' | 'alerts'. Returns { status, body }.
-export async function handleTradeRequest(kind, { method, adminKey, body }) {
-  if (!AUTO_TRADE.adminKey) {
-    return { status: 503, body: { error: 'Set TRADE_ADMIN_KEY to use trading endpoints.' } }
-  }
-  if (!isAdmin(adminKey)) return { status: 401, body: { error: 'Unauthorized.' } }
-
+// kind: 'status' | 'run' | 'mode' | 'config' | 'alerts' | 'credentials'. Returns { status, body }.
+export async function handleTradeRequest(kind, { method, userId, body }) {
   try {
     if (kind === 'status') {
       if (method !== 'GET') return { status: 405, body: { error: 'Method not allowed.' } }
-      return { status: 200, body: await getTradeStatus() }
+      return { status: 200, body: await getTradeStatus(userId) }
     }
     if (method !== 'POST') return { status: 405, body: { error: 'Method not allowed.' } }
-    if (kind === 'run') return { status: 200, body: await runCycle() }
+    if (kind === 'run') return { status: 200, body: await runCycle(userId) }
     if (kind === 'mode') {
-      return { status: 200, body: { strategyModes: await setStrategyMode(String(body?.strategy || ''), String(body?.mode || '')) } }
+      return { status: 200, body: { strategyModes: await setStrategyMode(userId, String(body?.strategy || ''), String(body?.mode || '')) } }
     }
-    if (kind === 'alerts') return { status: 200, body: { alerts: await setAlertSettings(body) } }
-    if (kind === 'config') return { status: 200, body: { config: await setTradeConfig(body) } }
+    if (kind === 'alerts') return { status: 200, body: { alerts: await setAlertSettings(userId, body) } }
+    if (kind === 'config') return { status: 200, body: { config: await setTradeConfig(userId, body) } }
+    if (kind === 'credentials') return { status: 200, body: { growwCredentials: await saveGrowwCredentials(userId, body || {}) } }
     return { status: 404, body: { error: 'Not found.' } }
   } catch (err) {
     console.error('[trade] request failed:', err?.message)
@@ -44,9 +32,9 @@ export async function handleTradeRequest(kind, { method, adminKey, body }) {
   }
 }
 
-// Node (req, res) adapter. Vercel has already parsed the JSON body into req.body.
-export async function handleTrade(kind, req, res) {
-  const out = await handleTradeRequest(kind, { method: req.method, adminKey: req.headers['x-admin-key'], body: req.body || {} })
+// Node (req, res) adapter.
+export async function handleTrade(kind, req, res, user) {
+  const out = await handleTradeRequest(kind, { method: req.method, userId: user.id, body: req.body })
   res.statusCode = out.status
   res.setHeader('Content-Type', 'application/json')
   res.end(JSON.stringify(out.body))

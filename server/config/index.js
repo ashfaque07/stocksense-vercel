@@ -111,19 +111,21 @@ export function getModelFallbacks(selected) {
 
 // ---------------------------------------------------------------------------
 // Auto trading (Groww). PAPER mode by default: no broker call is made unless
-// AUTO_TRADE_MODE=live. Scheduled runs also require AUTO_TRADE_ENABLED=true.
+// AUTO_TRADE_MODE=live. Scheduled runs also require AUTO_TRADE_ENABLED=true. These are server-wide
+// switches and defaults; each user then picks their own mode per strategy and their own limits.
 // ---------------------------------------------------------------------------
 const envNum = (name, fallback) => {
   const n = Number(process.env[name])
   return Number.isFinite(n) && process.env[name] !== '' && process.env[name] !== undefined ? n : fallback
 }
 
-// Telegram alerts for entered trades.
+// Telegram bot shared by all users. Each user saves their own chat id in Settings.
 export const TELEGRAM = {
-  botToken: process.env.TELEGRAM_BOT_TOKEN || '',
-  chatId: process.env.STOCKSENSE_CHANNEL_ID || ''
+  botToken: process.env.TELEGRAM_BOT_TOKEN || ''
 }
 
+// Groww login for shared market data only (the movers fallback). Each user's own trading login is
+// saved, encrypted, from Settings.
 export const GROWW = {
   apiKey: process.env.GROWW_API_KEY || '',
   apiSecret: process.env.GROWW_API_SECRET || ''
@@ -142,6 +144,5 @@ export const AUTO_TRADE = {
   // stocks with intraday leverage. This caps the position at capitalPerTrade x maxLeverage.
   maxLeverage: 5,
   // Intraday screener stages treated as a BUY verdict by Strategy 1.
-  buyStages: (process.env.AUTO_TRADE_STAGES || 'IMMINENT,COILING').split(',').map((s) => s.trim().toUpperCase()),
-  adminKey: process.env.TRADE_ADMIN_KEY || ''
+  buyStages: (process.env.AUTO_TRADE_STAGES || 'IMMINENT,COILING').split(',').map((s) => s.trim().toUpperCase())
 }

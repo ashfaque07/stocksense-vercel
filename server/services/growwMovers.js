@@ -2,7 +2,11 @@
 // Groww has no movers endpoint, so every NSE equity is priced and ranked by % change
 // against the previous close, then the top few get a full quote.
 
-import { getLtp, getOhlc, getQuote } from './growwClient.js'
+// Shared market data, so it uses the system Groww login from the environment (GROWW_API_KEY / GROWW_API_SECRET).
+
+import { growwFor, SYSTEM_USER } from './growwClient.js'
+
+const groww = growwFor(SYSTEM_USER)
 
 const INSTRUMENTS_URL = 'https://growwapi-assets.groww.in/instruments/instrument.csv'
 const TOP_N = 20
@@ -39,7 +43,7 @@ function rankedMovers() {
     promise: (async () => {
       const list = await loadUniverse()
       const symbols = list.map((i) => i.symbol)
-      const [ltps, ohlcs] = await Promise.all([getLtp(symbols), getOhlc(symbols)])
+      const [ltps, ohlcs] = await Promise.all([groww.getLtp(symbols), groww.getOhlc(symbols)])
       return list
         .map((i) => ({ ...i, pct: ltps.has(i.symbol) && ohlcs.get(i.symbol)?.close ? (ltps.get(i.symbol) / ohlcs.get(i.symbol).close - 1) * 100 : null }))
         .filter((i) => i.pct !== null)
@@ -59,7 +63,7 @@ export async function fetchGrowwMovers(type) {
 
   const stocks = []
   for (const { symbol, isin } of top) {
-    const q = await getQuote(symbol)
+    const q = await groww.getQuote(symbol)
     const ltp = Number(q.last_price)
     const prevClose = Number(q.ohlc?.close)
     if (!(ltp > 0)) continue

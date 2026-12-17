@@ -10,10 +10,12 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: ICONS.settings },
 ]
 
-const PRIMARY_ITEMS = NAV_ITEMS
+const ADMIN_ITEM = { id: 'admin', label: 'Admin', icon: ICONS.admin }
+
 const MORE_ITEMS = []
 
-export default function Sidebar({ view, onSelect, open = false, onClose }) {
+export default function Sidebar({ view, onSelect, open = false, onClose, isAdmin = false }) {
+  const navItems = isAdmin ? [...NAV_ITEMS, ADMIN_ITEM] : NAV_ITEMS
   const [moreOpen, setMoreOpen] = useState(false)
   const sheetOpen = open || moreOpen
 
@@ -73,7 +75,7 @@ export default function Sidebar({ view, onSelect, open = false, onClose }) {
           </button>
         </div>
         <nav className="sidebar-nav" aria-label="Primary">
-          {NAV_ITEMS.map(renderItem)}
+          {navItems.map(renderItem)}
         </nav>
       </aside>
 
@@ -84,7 +86,7 @@ export default function Sidebar({ view, onSelect, open = false, onClose }) {
       )}
 
       <nav className="bottom-nav" aria-label="Primary mobile">
-        {PRIMARY_ITEMS.map((item) => (
+        {navItems.map((item) => (
           <button
             key={item.id}
             className={`bottom-nav-item ${view === item.id ? 'active' : ''}`}

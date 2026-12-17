@@ -2,19 +2,50 @@
 
 Trending NSE stocks, AI analysis and strategy-based intraday auto trading on Groww. React (Vite) frontend plus one Vercel function (`api/[...route].js`). Storage is Upstash Redis.
 
+Multi-user: each person signs in with their own account and trades on their own Groww account. Trades, limits, strategy modes, alerts and the saved Groww login are all per user. Trending stocks and AI analysis are shared.
+
 ## Deploy
 
 1. Import the repo in Vercel (framework: Vite).
 2. Add the Upstash Redis integration (sets `KV_REST_API_URL` / `KV_REST_API_TOKEN`).
-3. Set the env vars from `.env.example` (Groww keys, `TRADE_ADMIN_KEY`, `CRON_SECRET`, AI keys).
-4. Deploy. Crons in `vercel.json` run the trade cycle (every minute, 09:30-15:29 IST) and the trending refresh (every 5 minutes).
+3. Set the env vars from `.env.example`. The important ones: `SESSION_SECRET`, `ENCRYPTION_KEY`, `ADMIN_EMAILS`, `CRON_SECRET`, an AI key.
+4. Deploy, then set up the scheduler below.
 
-Per-minute crons need the Vercel Pro plan. Set `AUTO_TRADE_ENABLED=true` to let the cron trade; `AUTO_TRADE_MODE=live` for real orders (paper by default).
+## Scheduler
+
+Two URLs must be called on a schedule, each with the header `Authorization: Bearer <CRON_SECRET>` (GET):
+
+| URL | When (IST) | What it does |
+|---|---|---|
+| `/api/trade-run` | every minute, Mon-Fri, 09:00-15:59 | runs a trade cycle for every user (it only acts 09:30-15:25) |
+| `/api/trending-refresh` | every 5 minutes, Mon-Fri, 09:00-15:55 | refreshes gainers/losers |
+
+Vercel Hobby only allows daily crons, so the app uses the free [cron-job.org](https://cron-job.org) (every-minute jobs, custom headers, Asia/Kolkata time zone). One command creates both jobs:
+
+1. Create a cron-job.org account, then **Settings > API** in its console and create an API key.
+2. In `.env` set `CRONJOB_API_KEY`, `APP_URL` (your production https URL, no trailing path) and `CRON_SECRET` (the same value as in Vercel).
+3. Deploy first, then run `npm run cron:setup`. It calls both endpoints once to confirm they accept `CRON_SECRET`, then creates the jobs (running it again updates them).
+4. `npm run cron:status` shows each job's last and next run; `npm run cron:remove` deletes them.
+
+If a job fails 3 times in a row, cron-job.org emails you. Remember `AUTO_TRADE_ENABLED=true` in Vercel, or the trade endpoint does nothing.
+
+On the Vercel Pro plan you can use Vercel Cron instead: add `crons` to `vercel.json` with `{ "path": "/api/trade-run", "schedule": "* 4-9 * * 1-5" }` and `{ "path": "/api/trending-refresh", "schedule": "*/5 3-10 * * 1-5" }` (UTC).
+
+Set `AUTO_TRADE_ENABLED=true` to let the scheduler trade; `AUTO_TRADE_MODE=live` lets users switch strategies to live (paper by default).
+
+## Accounts
+
+- Admins are the emails in `ADMIN_EMAILS`. They get an **Admin** page in the sidebar. Everyone else never sees it, and the server refuses its API.
+- Who can register: admins, emails in `ALLOWED_EMAILS`, and emails an admin adds on the Admin page (no redeploy needed). Sign-up is on the sign-in page ("First time? Create an account").
+- Admin page: each user's status, Groww login saved or not, strategy modes, open trades, today's and total P&L; allow or remove sign-up emails; **disable/enable** a user (signed out at once, no new trades, open positions still exit); **reset password** (signs them out everywhere); **delete** (removes the account and all its data; refused while they have open positions). Admins cannot disable or delete themselves or other admins.
+- Passwords are hashed (scrypt). The session is a signed HttpOnly cookie valid for 7 days. 8 failed sign-ins lock an email for 15 minutes.
+- Each user saves their Groww API key and secret in Settings. They are stored AES-256-GCM encrypted with `ENCRYPTION_KEY`. Do not change `ENCRYPTION_KEY` afterwards or saved logins stop working (users would save them again).
+- Groww keys need approving each day on Groww's API keys page.
 
 ## Auto trading
 
-Each cycle (`server/services/tradeService.js`): exit open trades on stop-loss, target or 15:15 square-off, then buy every stock a strategy's `pick()` returns, up to its daily limit. Strategies live in `src/strategies/`.
+Each cycle (`server/services/tradeService.js`), per user: exit open trades on stop-loss, target or 15:15 square-off, then buy every stock a strategy's `pick()` returns, up to the strategy's daily limit. Live trades rest the target and stop-loss at Groww as one OCO order. Strategies live in `src/strategies/`.
 
 ## Local
 
-`npm install`, copy `.env.example` to `.env` and fill it in, then `npm run dev`. Vite serves the app and runs the same API handler Vercel uses, so no Vercel CLI is needed. Open the URL it prints (usually http://localhost:5173). Add `?mock=1` to the URL to use dummy data without any keys.
+`npm install`, copy `.env.example` to `.env` and fill it in (put your own email in `ADMIN_EMAILS`), then `npm run dev`. Vite serves the app and runs the same API handler Vercel uses, so no Vercel CLI is needed. Open the URL it prints (usually http://localhost:5173). Add `?mock=1` to the URL to use dummy data without signing in.

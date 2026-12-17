@@ -1,8 +1,9 @@
-// Service layer: Telegram alerts for trades the app actually enters.
+// Service: Telegram alerts for trades a user's account enters.
 //
-// One message per entered trade (paper or live) with symbol, entry, target and stop-loss.
-// Alerts can be switched on/off and chosen per strategy in Settings (stored as one setting).
-// Sending is best-effort: a failed alert is logged and never affects trading.
+// One message per entered trade (paper or live) with symbol, entry, target and stop-loss, sent to the
+// Telegram chat id that user saved in Settings. The bot itself (TELEGRAM_BOT_TOKEN) is shared.
+// Alerts can be switched on/off and chosen per strategy. Sending is best-effort: a failed alert is
+// logged and never affects trading.
 
 import { TELEGRAM } from '../config/index.js'
 import { STRATEGIES } from '../../src/strategies/index.js'
@@ -11,31 +12,33 @@ import { getSetting, setSetting } from '../repositories/tradeRepository.js'
 const ALERT_KEY = 'alert_settings'
 const SEND_TIMEOUT_MS = 5000
 const ALERT_STRATEGIES = STRATEGIES.filter((s) => !s.pending)
+const CHAT_ID_RE = /^(-?\d{5,20}|@[A-Za-z0-9_]{5,32})$/
 
-export const isTelegramConfigured = () => !!(TELEGRAM.botToken && TELEGRAM.chatId)
+const isBotConfigured = () => !!TELEGRAM.botToken
 
-// Defaults: alerts on, every strategy included.
-export async function getAlertSettings() {
-  let saved = null
-  try {
-    saved = await getSetting(ALERT_KEY)
-  } catch (err) {
-    console.error('[alerts] could not read alert settings, using defaults:', err?.message)
-  }
+// Defaults: alerts on, every strategy included. Nothing is sent until a chat id is saved.
+export async function getAlertSettings(userId) {
+  const saved = await getSetting(userId, ALERT_KEY).catch(() => null)
   const strategies = {}
   for (const s of ALERT_STRATEGIES) strategies[s.id] = saved?.strategies?.[s.id] !== false
-  return { configured: isTelegramConfigured(), enabled: saved?.enabled !== false, strategies }
+  return { configured: isBotConfigured(), chatId: saved?.chatId || '', enabled: saved?.enabled !== false, strategies }
 }
 
-// Accepts { enabled?: boolean, strategies?: { [strategyId]: boolean } }.
-export async function setAlertSettings(patch) {
+// Accepts { enabled?: boolean, strategies?: { [id]: boolean }, chatId?: string ('' clears it) }.
+export async function setAlertSettings(userId, patch) {
   const fail = (message) => Object.assign(new Error(message), { status: 400 })
-  const current = await getAlertSettings()
-  const next = { enabled: current.enabled, strategies: { ...current.strategies } }
+  const current = await getAlertSettings(userId)
+  const next = { enabled: current.enabled, chatId: current.chatId, strategies: { ...current.strategies } }
   let changed = 0
   if (patch?.enabled !== undefined) {
     if (typeof patch.enabled !== 'boolean') throw fail('enabled must be true or false.')
     next.enabled = patch.enabled
+    changed++
+  }
+  if (patch?.chatId !== undefined) {
+    const chatId = String(patch.chatId).trim()
+    if (chatId && !CHAT_ID_RE.test(chatId)) throw fail('Chat id must be a number (like 123456789) or @channelname.')
+    next.chatId = chatId
     changed++
   }
   for (const [id, value] of Object.entries(patch?.strategies || {})) {
@@ -45,8 +48,8 @@ export async function setAlertSettings(patch) {
     changed++
   }
   if (!changed) throw fail('Nothing to update.')
-  await setSetting(ALERT_KEY, { enabled: next.enabled, strategies: next.strategies })
-  return { ...next, configured: isTelegramConfigured() }
+  await setSetting(userId, ALERT_KEY, next)
+  return { ...next, configured: isBotConfigured() }
 }
 
 const price = (n) => Number(n).toFixed(2)
@@ -62,11 +65,11 @@ function buildEntryMessage({ symbol, strategyName, mode, entry, target, stopLoss
   ].join('\n')
 }
 
-async function sendTelegram(text) {
+async function sendTelegram(chatId, text) {
   const res = await fetch(`https://api.telegram.org/bot${TELEGRAM.botToken}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: TELEGRAM.chatId, text }),
+    body: JSON.stringify({ chat_id: chatId, text }),
     signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
   })
   if (!res.ok) {
@@ -76,18 +79,12 @@ async function sendTelegram(text) {
 }
 
 // Call after a trade is entered. Never throws.
-export async function sendEntryAlert(alert) {
+export async function sendEntryAlert(userId, alert) {
   try {
-    if (!isTelegramConfigured()) {
-      console.log(`[alerts] skipped ${alert?.symbol}: Telegram token or channel id not set`)
-      return
-    }
-    const settings = await getAlertSettings()
-    if (!settings.enabled || !settings.strategies[alert.strategyId]) {
-      console.log(`[alerts] skipped ${alert?.symbol}: alerts off for ${alert?.strategyId}`)
-      return
-    }
-    await sendTelegram(buildEntryMessage(alert))
+    const settings = await getAlertSettings(userId)
+    if (!settings.configured || !settings.chatId) return
+    if (!settings.enabled || !settings.strategies[alert.strategyId]) return
+    await sendTelegram(settings.chatId, buildEntryMessage(alert))
     console.log(`[alerts] sent ${alert?.symbol} (${alert?.strategyId})`)
   } catch (err) {
     // Do not log the error object: it could carry the bot token in the request URL.

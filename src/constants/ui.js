@@ -17,6 +17,7 @@ export const ICONS = {
   report: '📊',
   guide: 'ℹ️',
   settings: '⚙️',
+  admin: '🛡️',
   access: '🔒',
   strategies: '🗂️',
   limits: '⚙️',

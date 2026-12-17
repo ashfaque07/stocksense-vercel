@@ -1,20 +1,28 @@
 // Single Vercel function serving every /api/* route (keeps cold starts and function count low).
-// Scheduled jobs (see vercel.json "crons") hit GET /api/trade-run and GET /api/trending-refresh
-// with `Authorization: Bearer <CRON_SECRET>`.
+//
+// Access rules:
+//   - /api/auth/*                         public (sign in / register / sign out / who am I)
+//   - /api/admin/*                        signed-in admins only (ADMIN_EMAILS)
+//   - GET /api/trade-run, /api/trending-refresh   scheduled jobs, need `Authorization: Bearer <CRON_SECRET>`
+//   - everything else                     needs a signed-in user (session cookie)
 
 import { AUTO_TRADE } from '../server/config/index.js'
+import { handleAuth } from '../server/controllers/authController.js'
+import { handleAdmin } from '../server/controllers/adminController.js'
 import { handleGetModels } from '../server/controllers/modelsController.js'
 import { handleGetTrending, handleRefreshTrending } from '../server/controllers/trendingController.js'
 import { handleAnalyzeTrending } from '../server/controllers/trendingAnalysisController.js'
 import { handleTrade, isCron } from '../server/controllers/tradeController.js'
-import { runCycle } from '../server/services/tradeService.js'
+import { runAllUsers } from '../server/services/tradeService.js'
+import { currentUser } from '../server/services/authService.js'
 
 const TRADE_KINDS = {
   trades: 'status',
   'trade-run': 'run',
   'trade-mode': 'mode',
   'trade-config': 'config',
-  'trade-alerts': 'alerts'
+  'trade-alerts': 'alerts',
+  'trade-credentials': 'credentials'
 }
 
 const json = (res, status, body) => {
@@ -23,31 +31,48 @@ const json = (res, status, body) => {
   res.end(JSON.stringify(body))
 }
 
+// Cross-site form posts are refused: a browser's Origin must match this host.
+function sameOrigin(req) {
+  const origin = req.headers.origin
+  if (!origin) return true
+  try {
+    return new URL(origin).host === req.headers.host
+  } catch {
+    return false
+  }
+}
+
 export default async function handler(req, res) {
   const route = new URL(req.url, 'http://localhost').pathname.replace(/^\/api\/?/, '').replace(/\/$/, '')
-  const cron = req.method === 'GET' && isCron(req.headers.authorization)
+  if (!req.body || typeof req.body !== 'object') req.body = {}
 
   try {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) {
+      return json(res, 403, { error: 'Cross-site request refused.' })
+    }
+
+    if (route.startsWith('auth/')) return await handleAuth(route.slice(5), req, res)
+
+    // Scheduled jobs.
+    if (req.method === 'GET' && (route === 'trade-run' || route === 'trending-refresh')) {
+      if (!isCron(req.headers.authorization)) return json(res, 401, { error: 'Unauthorized.' })
+      if (route === 'trending-refresh') return await handleRefreshTrending(req, res)
+      if (!AUTO_TRADE.enabled) return json(res, 200, { skipped: 'AUTO_TRADE_ENABLED is not true' })
+      return json(res, 200, await runAllUsers())
+    }
+
+    const user = await currentUser(req)
+    if (!user) return json(res, 401, { error: 'Sign in required.' })
+
+    if (route.startsWith('admin/')) return await handleAdmin(route.slice(6), req, res, user)
     if (route === 'models') return await handleGetModels(req, res)
     if (route === 'trending') return await handleGetTrending(req, res)
     if (route === 'analyze-trending') return await handleAnalyzeTrending(req, res)
-
-    // Scheduled jobs.
-    if (route === 'trending-refresh') {
-      if (!cron) return json(res, 401, { error: 'Unauthorized.' })
-      return await handleRefreshTrending(req, res)
-    }
-    if (route === 'trade-run' && req.method === 'GET') {
-      if (!cron) return json(res, 401, { error: 'Unauthorized.' })
-      if (!AUTO_TRADE.enabled) return json(res, 200, { skipped: 'AUTO_TRADE_ENABLED is not true' })
-      return json(res, 200, await runCycle())
-    }
-
-    if (TRADE_KINDS[route]) return await handleTrade(TRADE_KINDS[route], req, res)
+    if (TRADE_KINDS[route]) return await handleTrade(TRADE_KINDS[route], req, res, user)
     return json(res, 404, { error: 'Not found.' })
   } catch (err) {
     console.error(`[api] /${route} failed:`, err)
-    if (!res.headersSent) json(res, 500, { error: err?.message || 'Internal error.' })
+    if (!res.headersSent) json(res, 500, { error: err?.status ? err.message : 'Internal error.' })
     else res.end()
   }
 }

@@ -22,7 +22,12 @@ const HEADINGS = {
   settings: {
     title: 'Settings',
     logo: ICONS.settings,
-    subtitle: 'Admin key, trade limits, and Off / Paper / Live for each strategy.'
+    subtitle: 'Groww login, trade limits, alerts, and Off / Paper / Live for each strategy.'
+  },
+  admin: {
+    title: 'Admin',
+    logo: ICONS.admin,
+    subtitle: 'Who can sign up, and each user\'s status, trading and access.'
   }
 }
 
