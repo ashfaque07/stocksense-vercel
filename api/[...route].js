@@ -1,8 +1,11 @@
 // Single Vercel function serving every /api/* route (keeps cold starts and function count low).
 //
 // Access rules:
-//   - /api/auth/*                         public (sign in / register / sign out / who am I)
-//   - /api/admin/*                        signed-in admins only (ADMIN_EMAILS)
+//   - /api/auth-*                         public (auth-login, auth-register, auth-logout, auth-me)
+//   - /api/admin-*                        signed-in admins only (ADMIN_EMAILS)
+//
+// Paths are a single segment (auth-login, not auth/login): on Vercel the [...route] catch-all did not
+// match nested paths for this project, so nested ones returned a platform 404.
 //   - GET /api/trade-run, /api/trending-refresh   scheduled jobs, need `Authorization: Bearer <CRON_SECRET>`
 //   - everything else                     needs a signed-in user (session cookie)
 
@@ -51,7 +54,7 @@ export default async function handler(req, res) {
       return json(res, 403, { error: 'Cross-site request refused.' })
     }
 
-    if (route.startsWith('auth/')) return await handleAuth(route.slice(5), req, res)
+    if (route.startsWith('auth-')) return await handleAuth(route.slice(5), req, res)
 
     // Scheduled jobs.
     if (req.method === 'GET' && (route === 'trade-run' || route === 'trending-refresh')) {
@@ -64,7 +67,7 @@ export default async function handler(req, res) {
     const user = await currentUser(req)
     if (!user) return json(res, 401, { error: 'Sign in required.' })
 
-    if (route.startsWith('admin/')) return await handleAdmin(route.slice(6), req, res, user)
+    if (route.startsWith('admin-')) return await handleAdmin(route.slice(6), req, res, user)
     if (route === 'models') return await handleGetModels(req, res)
     if (route === 'trending') return await handleGetTrending(req, res)
     if (route === 'analyze-trending') return await handleAnalyzeTrending(req, res)

@@ -1,7 +1,7 @@
-// Controller: /api/admin/* for administrators only.
-//   GET  /api/admin/users     overview (users + sign-up allow-list)
-//   POST /api/admin/users     { action: 'disable' | 'enable' | 'reset-password' | 'delete', id, password? }
-//   POST /api/admin/allowed   { action: 'add' | 'remove', email }
+// Controller: /api/admin-* for administrators only.
+//   GET  /api/admin-users     overview (users + sign-up allow-list)
+//   POST /api/admin-users     { action: 'disable' | 'enable' | 'reset-password' | 'delete', id, password? }
+//   POST /api/admin-allowed   { action: 'add' | 'remove', email }
 
 import { getOverview, setDisabled, resetPassword, removeUser, changeAllowList } from '../services/adminService.js'
 import { startSession } from '../services/authService.js'

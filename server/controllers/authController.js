@@ -1,4 +1,4 @@
-// Controller: /api/auth/* (me, login, register, logout).
+// Controller: /api/auth-* (me, login, register, logout).
 
 import { register, login, startSession, endSession, currentUser, publicUser } from '../services/authService.js'
 
