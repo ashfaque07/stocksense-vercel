@@ -30,20 +30,46 @@ export const DEAD = ['REJECTED', 'FAILED', 'CANCELLED']
 const istDay = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10)
 
 // Low-level call. Returns the `payload`; throws with Groww's message when the request fails.
+// With GROWW_RELAY_URL set, the request goes to the relay (which has the fixed IP Groww allows) and the
+// relay passes it on to Groww unchanged. The shared secret proves to the relay that the app is the caller.
+// The relay must be https: the request carries the user's Groww access token.
+function endpoint(path) {
+  if (!GROWW.relayUrl) return { url: new URL(`${BASE}${path}`), extra: {} }
+  let relay
+  try {
+    relay = new URL(GROWW.relayUrl)
+  } catch {
+    throw new Error('GROWW_RELAY_URL is not a valid URL.')
+  }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(relay.hostname)
+  if (relay.protocol !== 'https:' && !local) {
+    throw new Error('GROWW_RELAY_URL must be https:// (the relay carries Groww access tokens).')
+  }
+  if (GROWW.relaySecret.length < 16) throw new Error('GROWW_RELAY_SECRET must be set (16 or more characters).')
+  return { url: new URL(`${GROWW.relayUrl}/v1${path}`), extra: { 'x-relay-secret': GROWW.relaySecret } }
+}
+
 async function call(method, path, { query, body, token } = {}) {
-  const url = new URL(`${BASE}${path}`)
+  const { url, extra } = endpoint(path)
   for (const [k, v] of Object.entries(query || {})) url.searchParams.set(k, v)
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'X-API-VERSION': '1.0',
-      Authorization: `Bearer ${token}`
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15000)
-  })
+  let res
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-API-VERSION': '1.0',
+        Authorization: `Bearer ${token}`,
+        ...extra
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(15000)
+    })
+  } catch (err) {
+    // The URL is left out: it may hold query data, and the cause is what helps.
+    throw new Error(`Could not reach ${GROWW.relayUrl ? 'the Groww relay' : 'Groww'} (${err.cause?.code || err.message}).`)
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok || data?.status === 'FAILURE') {
     const err = new Error(data?.error?.message || `Groww HTTP ${res.status}`)

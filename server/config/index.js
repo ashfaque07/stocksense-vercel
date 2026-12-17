@@ -130,7 +130,11 @@ export const TELEGRAM = {
 // saved, encrypted, from Settings.
 export const GROWW = {
   apiKey: process.env.GROWW_API_KEY || '',
-  apiSecret: process.env.GROWW_API_SECRET || ''
+  apiSecret: process.env.GROWW_API_SECRET || '',
+  // Groww only accepts calls from an IP registered with it. Vercel has no fixed IP, so when these are set
+  // every Groww call goes through the relay (relay/groww-relay.cjs) running on a server with a fixed IP.
+  relayUrl: (process.env.GROWW_RELAY_URL || '').trim().replace(/\/+$/, ''),
+  relaySecret: process.env.GROWW_RELAY_SECRET || ''
 }
 
 export const AUTO_TRADE = {

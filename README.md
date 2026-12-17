@@ -44,6 +44,17 @@ Set `AUTO_TRADE_ENABLED=true` to let the scheduler trade; `AUTO_TRADE_MODE=live`
 - **Groww login, two types.** *TOTP (automatic)*: on groww.in/trade-api/api-keys use "Generate TOTP token" and save the token and the secret; the app then fetches the day's access token by itself every morning, with nothing to do by hand. *API key (daily approval)*: save the key and secret, and approve the key on Groww's page every trading day before 09:30. Groww's own docs disagree on whether TOTP also needs a daily approval (the cURL page says yes, the Python SDK page says no expiry), so try TOTP first and watch the status in Settings.
 - The `/api/groww-token` job asks Groww for each user's token at 08:30, 08:40 and 08:50 (only for users without one yet today). The result shows in Settings and on the Admin page; if it fails the user gets a Telegram message (once a day) when they saved a chat id. After a failed login the app waits 10 minutes before trying again, because Groww allows only 150 token requests a day.
 
+## Groww relay (fixed IP)
+
+Groww only accepts calls from an IP address registered with it, and Vercel has no fixed outbound IP. So every Groww call goes through a small relay, `relay/groww-relay.cjs`, on a server with a fixed public IP (for example your Oracle VM). You register that IP with Groww; Groww then only ever sees the relay.
+
+1. Copy `relay/groww-relay.cjs` to the server (Node 18+, no packages needed) and run it: `RELAY_SECRET=<long random string> pm2 start groww-relay.cjs --name groww-relay` (or `node groww-relay.cjs`). It listens on port 3000; `PORT` and `HOST` change that.
+2. Put it behind **HTTPS** (Caddy, nginx or a Cloudflare Tunnel) and open only that port. The requests carry users' Groww access tokens, so the app refuses a plain `http://` relay (except on localhost for testing).
+3. Register the server's public IP with Groww for each user's API key.
+4. In Vercel set `GROWW_RELAY_URL` (the https address) and `GROWW_RELAY_SECRET` (the same string as `RELAY_SECRET`), then redeploy.
+
+The relay forwards only the Groww API paths the app uses and only with the shared secret, so it is not an open proxy. It does not log headers or request bodies. `GET /health` on the relay answers `{"ok":true}` so you can check that it is up. If the relay is down, Groww calls fail with a clear error: trades are not placed and open positions are retried on the next cycle.
+
 ## Telegram alerts
 
 One shared bot (`TELEGRAM_BOT_TOKEN`) sends alerts when a trade is entered:
