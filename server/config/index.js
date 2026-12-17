@@ -119,9 +119,11 @@ const envNum = (name, fallback) => {
   return Number.isFinite(n) && process.env[name] !== '' && process.env[name] !== undefined ? n : fallback
 }
 
-// Telegram bot shared by all users. Each user saves their own chat id in Settings.
+// Telegram bot shared by all users. Each user can save their own chat id in Settings, and the optional
+// STOCKSENSE_CHANNEL_ID is a server-wide channel that gets a post for every trade entered by anyone.
 export const TELEGRAM = {
-  botToken: process.env.TELEGRAM_BOT_TOKEN || ''
+  botToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  channelId: process.env.STOCKSENSE_CHANNEL_ID || ''
 }
 
 // Groww login for shared market data only (the movers fallback). Each user's own trading login is

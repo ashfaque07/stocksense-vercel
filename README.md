@@ -42,6 +42,13 @@ Set `AUTO_TRADE_ENABLED=true` to let the scheduler trade; `AUTO_TRADE_MODE=live`
 - Each user saves their Groww API key and secret in Settings. They are stored AES-256-GCM encrypted with `ENCRYPTION_KEY`. Do not change `ENCRYPTION_KEY` afterwards or saved logins stop working (users would save them again).
 - Groww keys need approving each day on Groww's API keys page.
 
+## Telegram alerts
+
+One shared bot (`TELEGRAM_BOT_TOKEN`) sends alerts when a trade is entered:
+
+- **Channel:** if `STOCKSENSE_CHANNEL_ID` is set, the channel gets one post per stock per strategy per day, however many users enter it. The post has the symbol, strategy, entry, target and stop loss only (no quantity, no user). Make the bot an admin of the channel. Not affected by users' alert switches.
+- **Per user:** each user can also save their own chat id in Settings and get their own message with the quantity, subject to their on/off and per-strategy switches.
+
 ## Auto trading
 
 Each cycle (`server/services/tradeService.js`), per user: exit open trades on stop-loss, target or 15:15 square-off, then buy every stock a strategy's `pick()` returns, up to the strategy's daily limit. Live trades rest the target and stop-loss at Groww as one OCO order. Strategies live in `src/strategies/`.

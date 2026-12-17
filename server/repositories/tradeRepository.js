@@ -122,6 +122,16 @@ export async function deleteSetting(userId, key) {
   await redis().del(`setting:${userId}:${key}`)
 }
 
+// "Do this once" markers shared by all users, e.g. one channel post per stock per strategy per day.
+// Returns true for the first caller, false for everyone after. The marker expires by itself.
+export async function claimOnce(key, ttlSeconds) {
+  return !!(await redis().set(`once:${key}`, 1, { nx: true, ex: ttlSeconds }))
+}
+
+export async function releaseOnce(key) {
+  await redis().del(`once:${key}`)
+}
+
 // Removes everything stored for a user: settings (incl. encrypted Groww login), trades, daily slots, lock.
 export async function deleteUserData(userId) {
   const keys = (
