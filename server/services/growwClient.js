@@ -32,7 +32,8 @@ const istDay = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 
 // Low-level call. Returns the `payload`; throws with Groww's message when the request fails.
 // With GROWW_RELAY_URL set, the request goes to the relay (which has the fixed IP Groww allows) and the
 // relay passes it on to Groww unchanged. The shared secret proves to the relay that the app is the caller.
-// The relay must be https: the request carries the user's Groww access token.
+// The relay must be https: the request carries the user's Groww access token. A plain http:// relay is
+// accepted only with GROWW_RELAY_ALLOW_HTTP=true (or on localhost, for testing).
 function endpoint(path) {
   if (!GROWW.relayUrl) return { url: new URL(`${BASE}${path}`), extra: {} }
   let relay
@@ -42,8 +43,8 @@ function endpoint(path) {
     throw new Error('GROWW_RELAY_URL is not a valid URL.')
   }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(relay.hostname)
-  if (relay.protocol !== 'https:' && !local) {
-    throw new Error('GROWW_RELAY_URL must be https:// (the relay carries Groww access tokens).')
+  if (relay.protocol !== 'https:' && !local && !GROWW.relayAllowHttp) {
+    throw new Error('GROWW_RELAY_URL must be https:// (the relay carries Groww access tokens). To use plain http anyway, set GROWW_RELAY_ALLOW_HTTP=true.')
   }
   if (GROWW.relaySecret.length < 16) throw new Error('GROWW_RELAY_SECRET must be set (16 or more characters).')
   return { url: new URL(`${GROWW.relayUrl}/v1${path}`), extra: { 'x-relay-secret': GROWW.relaySecret } }

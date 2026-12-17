@@ -134,7 +134,11 @@ export const GROWW = {
   // Groww only accepts calls from an IP registered with it. Vercel has no fixed IP, so when these are set
   // every Groww call goes through the relay (relay/groww-relay.cjs) running on a server with a fixed IP.
   relayUrl: (process.env.GROWW_RELAY_URL || '').trim().replace(/\/+$/, ''),
-  relaySecret: process.env.GROWW_RELAY_SECRET || ''
+  relaySecret: process.env.GROWW_RELAY_SECRET || '',
+  // Off by default: the relay must be https. Set GROWW_RELAY_ALLOW_HTTP=true to accept a plain http:// relay
+  // (e.g. http://<vm-ip>:3001). Then every user's Groww access token and the relay secret cross the internet
+  // unencrypted, so anyone on the network path can read them and place orders. A deliberate, risky choice.
+  relayAllowHttp: process.env.GROWW_RELAY_ALLOW_HTTP === 'true'
 }
 
 export const AUTO_TRADE = {

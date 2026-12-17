@@ -53,6 +53,8 @@ Groww only accepts calls from an IP address registered with it, and Vercel has n
 3. Register the server's public IP with Groww for each user's API key.
 4. In Vercel set `GROWW_RELAY_URL` (the https address) and `GROWW_RELAY_SECRET` (the same string as `RELAY_SECRET`), then redeploy.
 
+**Plain http instead (like the old Upstox relay).** Without a domain you can use `GROWW_RELAY_URL=http://<vm-ip>:3001` together with `GROWW_RELAY_ALLOW_HTTP=true` (in Vercel too), `RELAY_BIND=0.0.0.0` in `.env` before `npm run relay:deploy`, TCP 3001 open in the VM firewall (`sudo iptables -I INPUT <line above the REJECT rule> -p tcp -m state --state NEW --dport 3001 -j ACCEPT`, then `sudo netfilter-persistent save`) and an ingress rule for 3001 in the cloud provider's network settings (Oracle: the VCN security list). This is the risky option: every user's Groww access token and the relay secret then travel unencrypted, so anyone on the network path can read them and place orders. Without `GROWW_RELAY_ALLOW_HTTP=true` the app refuses an http relay.
+
 The relay forwards only the Groww API paths the app uses and only with the shared secret, so it is not an open proxy. It does not log headers or request bodies. `GET /health` on the relay answers `{"ok":true}` so you can check that it is up. If the relay is down, Groww calls fail with a clear error: trades are not placed and open positions are retried on the next cycle.
 
 ## Telegram alerts
