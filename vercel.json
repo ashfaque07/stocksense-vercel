@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/[...route].js": { "maxDuration": 60 }
+  },
+  "crons": [
+    { "path": "/api/trade-run", "schedule": "* 4-9 * * 1-5" },
+    { "path": "/api/trending-refresh", "schedule": "*/5 3-10 * * 1-5" }
+  ],
+  "rewrites": [
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}
