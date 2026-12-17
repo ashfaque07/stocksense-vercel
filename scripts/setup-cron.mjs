@@ -18,6 +18,14 @@ const range = (from, to, step = 1) => Array.from({ length: Math.floor((to - from
 const WEEKDAYS = [1, 2, 3, 4, 5]
 export const JOBS = [
   {
+    // Before the market opens: every user's Groww token is fetched, so a broken login shows up before
+    // 09:30. Repeats a few times in case Groww was briefly down or the key was approved late.
+    title: 'StockSense groww-token',
+    path: '/api/groww-token',
+    hours: [8],
+    minutes: [30, 40, 50]
+  },
+  {
     title: 'StockSense trade-run',
     path: '/api/trade-run',
     hours: range(9, 15),
@@ -128,7 +136,7 @@ export async function setup(cfg, { skipCheck = false, log = console.log, pause =
       log(`Created  ${job.title}`)
     }
   }
-  log('Done. Weekdays in Asia/Kolkata: trade-run every minute 09:00-15:59, trending-refresh every 5 minutes 09:00-15:55.')
+  log('Done. Weekdays in Asia/Kolkata: groww-token 08:30, 08:40, 08:50; trade-run every minute 09:00-15:59; trending-refresh every 5 minutes 09:00-15:55.')
 }
 
 export async function status(cfg, { log = console.log } = {}) {

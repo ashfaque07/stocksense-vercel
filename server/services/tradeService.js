@@ -19,7 +19,7 @@ import { AUTO_TRADE } from '../config/index.js'
 import { getAlertSettings, sendEntryAlert } from './alertService.js'
 import { readTrending, loadHolidays, isMarketOpen, istMinutes, istHolidayKey } from './trendingService.js'
 import { STRATEGIES } from '../../src/strategies/index.js'
-import { growwFor, hasGrowwCredentials, orderRef, FILLED, DEAD } from './growwClient.js'
+import { growwFor, hasGrowwCredentials, getGrowwStatus, orderRef, FILLED, DEAD } from './growwClient.js'
 import { listUserIds, getUser } from '../repositories/userRepository.js'
 import {
   reserveTrade,
@@ -541,7 +541,7 @@ export async function getTradeStatus(userId) {
     liveEnabled: AUTO_TRADE.live,
     strategyModes: await getStrategyModes(userId),
     alerts: await getAlertSettings(userId),
-    growwCredentials: { configured: hasCredentials },
+    growwCredentials: await getGrowwStatus(userId),
     enabled: AUTO_TRADE.enabled,
     config: { ...(await getTradeConfig(userId)), buyStages: AUTO_TRADE.buyStages },
     totalPnl: round2(closed.reduce((sum, t) => sum + Number(t.pnl || 0), 0)),

@@ -13,7 +13,7 @@ import {
   clearLoginFailures
 } from '../repositories/userRepository.js'
 import { listTrades, deleteUserData } from '../repositories/tradeRepository.js'
-import { hasGrowwCredentials } from './growwClient.js'
+import { getGrowwStatus } from './growwClient.js'
 import { getStrategyModes } from './tradeService.js'
 import { istHolidayKey } from './trendingService.js'
 import { isAdminEmail, envAllowedEmails, normalizeEmail, isValidEmail, validatePassword } from './authService.js'
@@ -26,6 +26,7 @@ async function summarize(user) {
   const trades = await listTrades(user.id, 1000)
   const today = istHolidayKey()
   const closed = trades.filter((t) => t.status === 'CLOSED')
+  const groww = await getGrowwStatus(user.id)
   return {
     id: user.id,
     email: user.email,
@@ -33,7 +34,9 @@ async function summarize(user) {
     disabled: !!user.disabled,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
-    growwSaved: await hasGrowwCredentials(user.id),
+    growwSaved: groww.configured,
+    growwMode: groww.mode,
+    growwToken: groww.token ? (groww.token.ok ? 'ok' : 'failed') : null,
     strategyModes: await getStrategyModes(user.id),
     openTrades: trades.filter((t) => t.status === 'OPEN').length,
     tradesToday: trades.filter((t) => t.trade_date === today && t.status !== 'REJECTED').length,

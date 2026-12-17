@@ -2,19 +2,27 @@
 // Covers the access token, live prices, margin, intraday (MIS) orders and OCO (target + stop-loss)
 // smart orders. Docs: https://groww.in/trade-api/docs/curl
 //
-// A user's API key and secret are saved encrypted. Today's access token is generated from them on
-// first use each IST day (the key needs its daily approval on Groww's API keys page).
-// `growwFor(SYSTEM_USER)` uses GROWW_API_KEY / GROWW_API_SECRET from the environment instead; it only
-// serves shared market data (the movers fallback).
+// A user's login is saved encrypted, in one of two modes:
+//   approval  API key + secret. Needs the key approved on Groww's API keys page every day.
+//   totp      TOTP token + TOTP secret. Groww documents it as having no expiry, so no daily approval.
+// Today's access token is fetched from it on first use each IST day, and ahead of the market open by the
+// scheduled job (growwTokenService.js). A failed fetch is remembered and not retried for a few minutes,
+// because Groww limits token requests to 150 a day.
+// `growwFor(SYSTEM_USER)` uses GROWW_API_KEY / GROWW_API_SECRET from the environment instead (approval
+// mode); it only serves shared market data (the movers fallback).
 
 import { createHash } from 'node:crypto'
 import { GROWW } from '../config/index.js'
 import { getSetting, setSetting, deleteSetting } from '../repositories/tradeRepository.js'
 import { encrypt, decrypt } from '../utils/crypto.js'
+import { generateTotp, isBase32 } from '../utils/totp.js'
 
 export const SYSTEM_USER = 'system'
+export const LOGIN_MODES = ['approval', 'totp']
 const BASE = 'https://api.groww.in/v1'
 const BATCH = 50 // Groww allows up to 50 symbols per LTP/OHLC call
+const STATUS_KEY = 'groww_token_status'
+const RETRY_BACKOFF_MS = 10 * 60 * 1000
 
 export const FILLED = ['EXECUTED', 'COMPLETED']
 export const DEAD = ['REJECTED', 'FAILED', 'CANCELLED']
@@ -49,52 +57,101 @@ async function call(method, path, { query, body, token } = {}) {
 // ---- Credentials (per user, encrypted) ----
 
 async function loadCredentials(userId) {
-  if (userId === SYSTEM_USER) return { apiKey: GROWW.apiKey, apiSecret: GROWW.apiSecret }
+  if (userId === SYSTEM_USER) return { mode: 'approval', apiKey: GROWW.apiKey, apiSecret: GROWW.apiSecret }
   const saved = await getSetting(userId, 'groww_credentials')
-  return saved ? JSON.parse(decrypt(saved)) : {}
+  if (!saved) return {}
+  const c = JSON.parse(decrypt(saved))
+  // Logins saved before TOTP existed have no mode: they are API key + secret.
+  return { mode: c.mode === 'totp' ? 'totp' : 'approval', apiKey: c.apiKey, apiSecret: c.apiSecret }
 }
 
 export async function hasGrowwCredentials(userId) {
   return !!(await getSetting(userId, 'groww_credentials'))
 }
 
-// Saves the key and secret, then tries to get a token so a bad key is reported straight away.
-// Returns { configured: true, tokenError } (tokenError is null when Groww accepted them).
-export async function saveGrowwCredentials(userId, { apiKey, apiSecret }) {
+// What the UI may show: whether a login is saved, its mode and how today's token fetch went. Never the
+// key, secret or token.
+export async function getGrowwStatus(userId) {
+  if (!(await hasGrowwCredentials(userId))) return { configured: false, mode: null, token: null }
+  let mode = null
+  try {
+    mode = (await loadCredentials(userId)).mode
+  } catch {
+    return { configured: true, mode: null, token: { ok: false, error: 'The saved login cannot be read. Save it again.', at: null } }
+  }
+  const st = await getSetting(userId, STATUS_KEY)
+  const token = st && st.day === istDay() ? { ok: !!st.ok, error: st.error || null, at: st.at } : null
+  return { configured: true, mode, token }
+}
+
+// Saves the login, then tries to get a token so a bad key is reported straight away.
+// Returns { configured, mode, token, tokenError } (tokenError is null when Groww accepted the login).
+export async function saveGrowwCredentials(userId, { mode, apiKey, apiSecret }) {
+  const fail = (message) => Object.assign(new Error(message), { status: 400 })
   const clean = (v) => (typeof v === 'string' ? v.trim() : '')
+  const chosen = mode === undefined || mode === null || mode === '' ? 'approval' : mode
+  if (!LOGIN_MODES.includes(chosen)) throw fail('Login type must be approval or totp.')
   const key = clean(apiKey)
   const secret = clean(apiSecret)
-  if (!key || !secret) throw Object.assign(new Error('Enter both the Groww API key and secret.'), { status: 400 })
-  if (key.length > 4096 || secret.length > 512) throw Object.assign(new Error('Key or secret is too long.'), { status: 400 })
+  const names = chosen === 'totp' ? ['TOTP token', 'TOTP secret'] : ['API key', 'API secret']
+  if (!key || !secret) throw fail(`Enter both the Groww ${names[0]} and ${names[1]}.`)
+  if (key.length > 4096 || secret.length > 512) throw fail('The value is too long.')
+  if (chosen === 'totp' && !isBase32(secret)) throw fail('The TOTP secret is not valid. Copy it exactly as Groww shows it (letters A-Z and digits 2-7).')
 
-  await setSetting(userId, 'groww_credentials', encrypt(JSON.stringify({ apiKey: key, apiSecret: secret })))
+  await setSetting(userId, 'groww_credentials', encrypt(JSON.stringify({ mode: chosen, apiKey: key, apiSecret: secret })))
   await deleteSetting(userId, 'groww_token')
+  await deleteSetting(userId, STATUS_KEY)
+  let tokenError = null
   try {
     await growwFor(userId).refreshToken()
-    return { configured: true, tokenError: null }
   } catch (err) {
-    return { configured: true, tokenError: err.message }
+    tokenError = err.message
   }
+  return { ...(await getGrowwStatus(userId)), tokenError }
+}
+
+// One token request, in the saved login's mode.
+async function requestToken({ mode, apiKey, apiSecret }) {
+  if (mode === 'totp') {
+    return call('POST', '/token/api/access', { token: apiKey, body: { key_type: 'totp', totp: generateTotp(apiSecret) } })
+  }
+  const timestamp = String(Math.floor(Date.now() / 1000))
+  const checksum = createHash('sha256').update(apiSecret + timestamp).digest('hex')
+  return call('POST', '/token/api/access', { token: apiKey, body: { key_type: 'approval', checksum, timestamp } })
 }
 
 export function growwFor(userId) {
-  // Today's token: reused all day, generated on the first call of a new IST day.
-  async function getToken(forceNew = false) {
+  // Today's token: reused all day. Fetched when there is none for today, or when forced (a 401, a new
+  // login, the scheduled job). After a failed fetch the next try waits RETRY_BACKOFF_MS unless
+  // `ignoreBackoff` (a new login or the scheduled job).
+  async function getToken({ forceNew = false, ignoreBackoff = false } = {}) {
     const saved = await getSetting(userId, 'groww_token')
     if (!forceNew && saved) {
       const t = JSON.parse(decrypt(saved))
       if (t.day === istDay()) return t.token
     }
-    const { apiKey, apiSecret } = await loadCredentials(userId)
-    if (!apiKey || !apiSecret) {
-      throw new Error(userId === SYSTEM_USER ? 'Set GROWW_API_KEY and GROWW_API_SECRET.' : 'Save your Groww API key and secret in Settings.')
+    if (!ignoreBackoff) {
+      const st = await getSetting(userId, STATUS_KEY)
+      if (st && st.ok === false && Date.now() - new Date(st.at).getTime() < RETRY_BACKOFF_MS) {
+        throw new Error(st.error || 'Groww login failed a moment ago.')
+      }
     }
-    const timestamp = String(Math.floor(Date.now() / 1000))
-    const checksum = createHash('sha256').update(apiSecret + timestamp).digest('hex')
-    const data = await call('POST', '/token/api/access', { token: apiKey, body: { key_type: 'approval', checksum, timestamp } })
-    if (!data?.token) throw new Error('Groww did not return an access token.')
-    await setSetting(userId, 'groww_token', encrypt(JSON.stringify({ token: data.token, day: istDay() })))
-    return data.token
+    const creds = await loadCredentials(userId)
+    if (!creds.apiKey || !creds.apiSecret) {
+      throw new Error(userId === SYSTEM_USER ? 'Set GROWW_API_KEY and GROWW_API_SECRET.' : 'Save your Groww login in Settings.')
+    }
+    const record = (ok, error) =>
+      setSetting(userId, STATUS_KEY, { ok, error: error || null, at: new Date().toISOString(), day: istDay() }).catch(() => {})
+    try {
+      const data = await requestToken(creds)
+      if (!data?.token) throw new Error('Groww did not return an access token.')
+      await setSetting(userId, 'groww_token', encrypt(JSON.stringify({ token: data.token, day: istDay() })))
+      await record(true)
+      return data.token
+    } catch (err) {
+      await record(false, err.message)
+      throw err
+    }
   }
 
   // Authenticated call; a rejected token (401) is renewed once and the call retried.
@@ -103,7 +160,7 @@ export function growwFor(userId) {
       return await call(method, path, { ...opts, token: await getToken() })
     } catch (err) {
       if (err.httpStatus !== 401) throw err
-      return call(method, path, { ...opts, token: await getToken(true) })
+      return call(method, path, { ...opts, token: await getToken({ forceNew: true }) })
     }
   }
 
@@ -138,7 +195,14 @@ export function growwFor(userId) {
   const getLtp = (symbols) => batched(symbols, 'ltp', (v) => (Number(v) > 0 ? Number(v) : null))
 
   return {
-    refreshToken: () => getToken(true),
+    // A new login or the scheduled job: always try, whatever failed before.
+    refreshToken: () => getToken({ forceNew: true, ignoreBackoff: true }),
+    // A valid token for today, fetched if missing. `ignoreBackoff` is for the scheduled job.
+    ensureToken: (opts) => getToken(opts),
+    async hasTokenToday() {
+      const saved = await getSetting(userId, 'groww_token')
+      return !!saved && JSON.parse(decrypt(saved)).day === istDay()
+    },
     getLtp,
 
     // Map(symbol -> { open, high, low, close }).

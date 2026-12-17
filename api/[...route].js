@@ -6,7 +6,7 @@
 //
 // Paths are a single segment (auth-login, not auth/login): on Vercel the [...route] catch-all did not
 // match nested paths for this project, so nested ones returned a platform 404.
-//   - GET /api/trade-run, /api/trending-refresh   scheduled jobs, need `Authorization: Bearer <CRON_SECRET>`
+//   - GET /api/trade-run, /api/trending-refresh, /api/groww-token   scheduled jobs, need `Authorization: Bearer <CRON_SECRET>`
 //   - everything else                     needs a signed-in user (session cookie)
 
 import { AUTO_TRADE } from '../server/config/index.js'
@@ -17,6 +17,7 @@ import { handleGetTrending, handleRefreshTrending } from '../server/controllers/
 import { handleAnalyzeTrending } from '../server/controllers/trendingAnalysisController.js'
 import { handleTrade, isCron } from '../server/controllers/tradeController.js'
 import { runAllUsers } from '../server/services/tradeService.js'
+import { refreshAllTokens } from '../server/services/growwTokenService.js'
 import { currentUser } from '../server/services/authService.js'
 
 const TRADE_KINDS = {
@@ -57,9 +58,10 @@ export default async function handler(req, res) {
     if (route.startsWith('auth-')) return await handleAuth(route.slice(5), req, res)
 
     // Scheduled jobs.
-    if (req.method === 'GET' && (route === 'trade-run' || route === 'trending-refresh')) {
+    if (req.method === 'GET' && (route === 'trade-run' || route === 'trending-refresh' || route === 'groww-token')) {
       if (!isCron(req.headers.authorization)) return json(res, 401, { error: 'Unauthorized.' })
       if (route === 'trending-refresh') return await handleRefreshTrending(req, res)
+      if (route === 'groww-token') return json(res, 200, await refreshAllTokens())
       if (!AUTO_TRADE.enabled) return json(res, 200, { skipped: 'AUTO_TRADE_ENABLED is not true' })
       return json(res, 200, await runAllUsers())
     }

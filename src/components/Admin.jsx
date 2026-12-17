@@ -105,7 +105,11 @@ export default function Admin({ me }) {
                     Joined {when(u.createdAt)} · last sign-in {when(u.lastLoginAt)}
                   </small>
                   <small>
-                    {u.growwSaved ? 'Groww login saved' : 'No Groww login'} · {modesLabel(u.strategyModes)}
+                    {u.growwSaved ? `Groww ${u.growwMode === 'totp' ? 'TOTP' : 'key'} login saved` : 'No Groww login'}
+                    {u.growwToken === 'ok' && ' · token OK today'}
+                    {u.growwToken === 'failed' && ' · TOKEN FAILED today'}
+                    {' · '}
+                    {modesLabel(u.strategyModes)}
                   </small>
                   <small>
                     {u.openTrades} open · {u.tradesToday} trades today · today {rupee(u.todayPnl)} · total {rupee(u.totalPnl)}

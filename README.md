@@ -13,10 +13,11 @@ Multi-user: each person signs in with their own account and trades on their own 
 
 ## Scheduler
 
-Two URLs must be called on a schedule, each with the header `Authorization: Bearer <CRON_SECRET>` (GET):
+Three URLs must be called on a schedule, each with the header `Authorization: Bearer <CRON_SECRET>` (GET):
 
 | URL | When (IST) | What it does |
 |---|---|---|
+| `/api/groww-token` | Mon-Fri 08:30, 08:40, 08:50 | fetches every user's Groww token before the market opens (see Groww login below) |
 | `/api/trade-run` | every minute, Mon-Fri, 09:00-15:59 | runs a trade cycle for every user (it only acts 09:30-15:25) |
 | `/api/trending-refresh` | every 5 minutes, Mon-Fri, 09:00-15:55 | refreshes gainers/losers |
 
@@ -37,10 +38,11 @@ Set `AUTO_TRADE_ENABLED=true` to let the scheduler trade; `AUTO_TRADE_MODE=live`
 
 - Admins are the emails in `ADMIN_EMAILS`. They get an **Admin** page in the sidebar. Everyone else never sees it, and the server refuses its API.
 - Who can register: admins, emails in `ALLOWED_EMAILS`, and emails an admin adds on the Admin page (no redeploy needed). Sign-up is on the sign-in page ("First time? Create an account").
-- Admin page: each user's status, Groww login saved or not, strategy modes, open trades, today's and total P&L; allow or remove sign-up emails; **disable/enable** a user (signed out at once, no new trades, open positions still exit); **reset password** (signs them out everywhere); **delete** (removes the account and all its data; refused while they have open positions). Admins cannot disable or delete themselves or other admins.
+- Admin page: each user's status, Groww login type and today's token result, strategy modes, open trades, today's and total P&L; allow or remove sign-up emails; **disable/enable** a user (signed out at once, no new trades, open positions still exit); **reset password** (signs them out everywhere); **delete** (removes the account and all its data; refused while they have open positions). Admins cannot disable or delete themselves or other admins.
 - Passwords are hashed (scrypt). The session is a signed HttpOnly cookie valid for 7 days. 8 failed sign-ins lock an email for 15 minutes.
-- Each user saves their Groww API key and secret in Settings. They are stored AES-256-GCM encrypted with `ENCRYPTION_KEY`. Do not change `ENCRYPTION_KEY` afterwards or saved logins stop working (users would save them again).
-- Groww keys need approving each day on Groww's API keys page.
+- Each user saves a Groww login in Settings, stored AES-256-GCM encrypted with `ENCRYPTION_KEY`. Do not change `ENCRYPTION_KEY` afterwards or saved logins stop working (users would save them again).
+- **Groww login, two types.** *TOTP (automatic)*: on groww.in/trade-api/api-keys use "Generate TOTP token" and save the token and the secret; the app then fetches the day's access token by itself every morning, with nothing to do by hand. *API key (daily approval)*: save the key and secret, and approve the key on Groww's page every trading day before 09:30. Groww's own docs disagree on whether TOTP also needs a daily approval (the cURL page says yes, the Python SDK page says no expiry), so try TOTP first and watch the status in Settings.
+- The `/api/groww-token` job asks Groww for each user's token at 08:30, 08:40 and 08:50 (only for users without one yet today). The result shows in Settings and on the Admin page; if it fails the user gets a Telegram message (once a day) when they saved a chat id. After a failed login the app waits 10 minutes before trying again, because Groww allows only 150 token requests a day.
 
 ## Telegram alerts
 

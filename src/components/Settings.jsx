@@ -24,7 +24,7 @@ export default function Settings({ user, onLogout }) {
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [limits, setLimits] = useState(() => toDraft(null))
-  const [groww, setGroww] = useState({ apiKey: '', apiSecret: '' })
+  const [groww, setGroww] = useState({ mode: 'totp', apiKey: '', apiSecret: '' })
   const [chatDraft, setChatDraft] = useState('')
 
   const notify = (text, tone = 'success') => setNotice({ id: Date.now(), text, tone })
@@ -89,7 +89,7 @@ export default function Settings({ user, onLogout }) {
   const saveGrowwLogin = async () => {
     const out = await act(() => saveGrowwCredentials(groww), 'Groww login saved.')
     if (!out) return
-    setGroww({ apiKey: '', apiSecret: '' })
+    setGroww((g) => ({ mode: g.mode, apiKey: '', apiSecret: '' }))
     setStatus((s) => ({ ...s, growwCredentials: out.growwCredentials }))
     if (out.growwCredentials?.tokenError) {
       notify(`Saved, but Groww did not accept it yet: ${out.growwCredentials.tokenError}`, 'error')
@@ -117,6 +117,9 @@ export default function Settings({ user, onLogout }) {
   const liveEnabled = !!status?.liveEnabled
   const alerts = status?.alerts
   const growwSaved = !!status?.growwCredentials?.configured
+  const growwToken = status?.growwCredentials?.token // { ok, error, at } for today, or null
+  const totp = groww.mode === 'totp'
+  const growwFields = totp ? [['apiKey', 'TOTP token'], ['apiSecret', 'TOTP secret']] : [['apiKey', 'API key'], ['apiSecret', 'API secret']]
 
   // Applies a patch to the alert settings; rolls back if the server rejects it.
   const changeAlerts = async (patch, okText) => {
@@ -173,11 +176,24 @@ export default function Settings({ user, onLogout }) {
           </div>
         </div>
         <div className="at-token">
-          <h4>Groww API login</h4>
-          {[
-            ['apiKey', 'API key'],
-            ['apiSecret', 'API secret']
-          ].map(([key, label]) => (
+          <h4>Groww login</h4>
+          <SegmentedControl
+            id="groww-login-type"
+            label="Groww login type"
+            options={[
+              { value: 'totp', label: 'TOTP (automatic)', disabled: !unlocked || busy },
+              { value: 'approval', label: 'API key (daily approval)', disabled: !unlocked || busy }
+            ]}
+            value={groww.mode}
+            onChange={(m) => setGroww({ mode: m, apiKey: '', apiSecret: '' })}
+          />
+          {growwSaved && (
+            <p className="set-sub">
+              Saved: {status.growwCredentials.mode === 'totp' ? 'TOTP' : 'API key'} login.{' '}
+              {growwToken ? (growwToken.ok ? 'Today\'s token was fetched.' : `Today's token failed: ${growwToken.error}`) : 'Token not fetched yet today.'}
+            </p>
+          )}
+          {growwFields.map(([key, label]) => (
             <div key={key} className="at-token-row">
               <input
                 id={`settings-groww-${key}`}
@@ -202,8 +218,10 @@ export default function Settings({ user, onLogout }) {
             </button>
           </div>
           <small>
-            Create the key at groww.in/trade-api/api-keys and approve it there each day. Stored encrypted and never shown
-            again. Used for your prices and orders only.
+            {totp
+              ? 'On groww.in/trade-api/api-keys use "Generate TOTP token" and copy the token and the secret (not the 6-digit code). The app then logs in by itself every morning.'
+              : 'Create the key at groww.in/trade-api/api-keys and approve it there every trading day before 09:30.'}{' '}
+            Stored encrypted and never shown again. Used for your prices and orders only.
           </small>
         </div>
       </div>
