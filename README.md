@@ -17,4 +17,4 @@ Each cycle (`server/services/tradeService.js`): exit open trades on stop-loss, t
 
 ## Local
 
-`npm install`, `vercel env pull .env`, `npm run dev` (runs `vercel dev`).
+`npm install`, copy `.env.example` to `.env` and fill it in, then `npm run dev`. Vite serves the app and runs the same API handler Vercel uses, so no Vercel CLI is needed. Open the URL it prints (usually http://localhost:5173). Add `?mock=1` to the URL to use dummy data without any keys.
