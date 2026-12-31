@@ -19,7 +19,7 @@ Three URLs must be called on a schedule, each with the header `Authorization: Be
 |---|---|---|
 | `/api/groww-token` | Mon-Fri 08:30, 08:40, 08:50 | fetches every user's Groww token before the market opens (see Groww login below) |
 | `/api/trade-run` | every minute, Mon-Fri, 09:00-15:59 | runs a trade cycle for every user (it only acts 09:30-15:25) |
-| `/api/trending-refresh` | every 5 minutes, Mon-Fri, 09:00-15:55 | refreshes gainers/losers |
+| `/api/trending-refresh` | every 5 minutes, Mon-Fri, 09:00-15:55 | refreshes gainers/losers (it only acts from 09:15) |
 
 Vercel Hobby only allows daily crons, so the app uses the free [cron-job.org](https://cron-job.org) (every-minute jobs, custom headers, Asia/Kolkata time zone). One command creates both jobs:
 

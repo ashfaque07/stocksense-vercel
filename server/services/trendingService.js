@@ -6,7 +6,7 @@
 // the cookie handshake and retry. We read the "All Securities" (allSec) bucket.
 //
 // A daily snapshot is persisted so every stock keeps a `createdAt` (set when
-// the trading day starts, i.e. the first refresh at/after 09:00 IST) and a
+// the trading day starts, i.e. the first refresh at/after 09:15 IST) and a
 // `modifiedAt` (updated on every 5-minute refresh).
 
 import {
@@ -211,11 +211,11 @@ export function isMarketOpen(date = new Date()) {
 // Stocks that were present earlier today but are missing from the latest live
 // response are kept, flagged `stale: true`, and pushed to the end of the list.
 // At the start of a new trading day the snapshot is reset so every stock's
-// `createdAt` marks the 09:00 IST day start.
+// `createdAt` marks the 09:15 IST day start.
 export async function refreshTrending(rawType = 'gainers') {
   const type = NSE_INDEX[rawType] ? rawType : 'gainers'
 
-  // Outside 09:00-15:30 IST on a trading day, never fetch or reset: serve the stored snapshot.
+  // Outside 09:15-15:30 IST on a trading day, never fetch or reset: serve the stored snapshot.
   const mins = istMinutes()
   if (!isTradingDay() || mins < TRENDING_START_MIN || mins > MARKET_CLOSE_MIN) {
     const cached = await readSnapshot(type)
