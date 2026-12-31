@@ -37,20 +37,17 @@ export async function handleRefreshTrending(req, res) {
     await loadHolidays()
     const marketOpen = isMarketOpen()
 
-    const results = []
-    for (const type of ['gainers', 'losers']) {
-      try {
-        const snap = await refreshTrending(type)
-        results.push({
-          type,
-          count: snap.count,
-          dayStartedAt: snap.dayStartedAt,
-          updatedAt: snap.updatedAt
-        })
-      } catch (err) {
-        results.push({ type, error: err.message })
-      }
-    }
+    // In parallel: run one after the other, NSE + AI for both can exceed the scheduler's 60s timeout.
+    const results = await Promise.all(
+      ['gainers', 'losers'].map(async (type) => {
+        try {
+          const snap = await refreshTrending(type)
+          return { type, count: snap.count, dayStartedAt: snap.dayStartedAt, updatedAt: snap.updatedAt }
+        } catch (err) {
+          return { type, error: err.message }
+        }
+      })
+    )
 
     res.end(JSON.stringify({ marketOpen, results }))
   } catch (err) {
