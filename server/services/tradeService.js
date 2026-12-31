@@ -19,6 +19,7 @@ import { AUTO_TRADE } from '../config/index.js'
 import { getAlertSettings, sendEntryAlert } from './alertService.js'
 import { readTrending, loadHolidays, isMarketOpen, istMinutes, istHolidayKey } from './trendingService.js'
 import { STRATEGIES } from '../../src/strategies/index.js'
+import { getNseLtp } from './nsePrice.js'
 import { growwFor, hasGrowwCredentials, getGrowwStatus, orderRef, FILLED, DEAD } from './growwClient.js'
 import { listUserIds, getUser } from '../repositories/userRepository.js'
 import {
@@ -39,6 +40,26 @@ import {
 const ACTIVE_STRATEGIES = STRATEGIES.filter((s) => !s.pending)
 const round2 = (n) => Math.round(n * 100) / 100
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Last prices: Groww first; any symbol Groww did not return (or all of them, when Groww refuses the
+// call or the user has no login) comes from NSE instead. Map(symbol -> price).
+async function getPrices(userId, symbols) {
+  const list = [...new Set(symbols)]
+  if (!list.length) return new Map()
+  let prices = new Map()
+  if (await hasGrowwCredentials(userId)) {
+    try {
+      prices = await growwFor(userId).getLtp(list)
+    } catch (err) {
+      console.error('[trade] Groww price lookup failed, using NSE:', err?.message)
+    }
+  }
+  const missing = list.filter((s) => !prices.get(s))
+  if (missing.length) {
+    for (const [s, p] of await getNseLtp(missing).catch(() => new Map())) prices.set(s, p)
+  }
+  return prices
+}
 const TICK = 0.05
 const roundDownTick = (p) => round2(Math.floor(p / TICK + 1e-9) * TICK)
 const roundUpTick = (p) => round2(Math.ceil(p / TICK - 1e-9) * TICK)
@@ -149,6 +170,20 @@ async function placeProtection(u, trade, { symbol, qty, fillPrice, slPrice, targ
   return null
 }
 
+// Paper and live share one entry/exit flow; only the broker differs. Live talks to Groww. Paper fills
+// instantly at the price it is given and rests no OCO, so the once-a-minute price check closes it.
+const paperBroker = {
+  placeOrder: async () => null,
+  confirmFill: async (_orderId, qty, price) => ({ filledQty: qty, avgPrice: price, status: 'COMPLETE' }),
+  protect: async () => null
+}
+const liveBroker = (u) => ({
+  placeOrder: ({ symbol, qty, side, ref }) => u.g.placeMarketOrder({ symbol, qty, side, ref }),
+  confirmFill: (orderId, qty) => waitForFill(u, orderId, qty),
+  protect: (trade, args) => placeProtection(u, trade, args)
+})
+const brokerFor = (u, mode) => (mode === 'live' ? liveBroker(u) : paperBroker)
+
 // Target can never exceed the day's upper circuit (unreachable otherwise).
 export function cappedTarget(ltp, upperCircuit, targetPercent) {
   const target = round2(ltp * (1 + targetPercent / 100))
@@ -196,7 +231,7 @@ async function enter(u, signal, tradeDate, strategy, selectedMode, cfg) {
   const { stock } = signal
   const skip = (reason) => ({ symbol: stock.symbol, action: 'skip', reason })
 
-  const ltp = await u.g.getLastPrice(stock.symbol)
+  const ltp = (await getPrices(u.userId, [stock.symbol])).get(stock.symbol)
   if (!ltp) return skip('no price')
   if (stock.upperCircuit && ltp >= stock.upperCircuit - 1e-9) return skip('at upper circuit')
   const qty = await sizeOrder(u, stock.symbol, ltp, cfg.capitalPerTrade)
@@ -223,22 +258,15 @@ async function enter(u, signal, tradeDate, strategy, selectedMode, cfg) {
   }
 
   try {
-    let orderId = null
-    let filledQty = qty
-    let fillPrice = ltp
-    if (mode === 'live') {
-      orderId = await u.g.placeMarketOrder({ symbol: stock.symbol, qty, side: 'BUY', ref: orderRef(trade.id, 'BUY') })
-      const fill = await waitForFill(u, orderId, qty)
-      if (!fill.filledQty) throw new Error(`Entry not filled (${fill.status}): ${fill.message || 'no reason given'}`)
-      filledQty = fill.filledQty
-      fillPrice = fill.avgPrice || ltp
-    }
+    const broker = brokerFor(u, mode)
+    const orderId = await broker.placeOrder({ symbol: stock.symbol, qty, side: 'BUY', ref: orderRef(trade.id, 'BUY') })
+    const fill = await broker.confirmFill(orderId, qty, ltp)
+    if (!fill.filledQty) throw new Error(`Entry not filled (${fill.status}): ${fill.message || 'no reason given'}`)
+    const filledQty = fill.filledQty
+    const fillPrice = fill.avgPrice || ltp
     const stopLoss = round2(fillPrice * (1 - cfg.stopLossPercent / 100))
     const target = cappedTarget(fillPrice, stock.upperCircuit, cfg.targetPercent)
-    const ocoId =
-      mode === 'live'
-        ? await placeProtection(u, trade, { symbol: stock.symbol, qty: filledQty, fillPrice, slPrice: stopLoss, targetPrice: target })
-        : null
+    const ocoId = await broker.protect(trade, { symbol: stock.symbol, qty: filledQty, fillPrice, slPrice: stopLoss, targetPrice: target })
     await updateTrade(trade, {
       status: 'OPEN',
       entry_order_id: orderId,
@@ -343,28 +371,24 @@ async function settleOco(u, trade, { cancelRemaining = false } = {}) {
 }
 
 async function exitTrade(u, trade, ltp, reason) {
-  let exitPrice = ltp
-  let exitQty = trade.qty
-  let orderId = null
   let note = null
   try {
-    if (trade.mode === 'live') {
-      // A SELL placed on an earlier run (record update failed) is reused: never sell twice.
-      orderId = trade.exit_order_id
-      if (!orderId) {
-        orderId = await u.g.placeMarketOrder({ symbol: trade.symbol, qty: trade.qty, side: 'SELL', ref: orderRef(trade.id, 'SELL') })
-        await updateTrade(trade, { exit_order_id: orderId })
-      }
-      const fill = await waitForFill(u, orderId, trade.qty)
-      if (!fill.filledQty) {
-        // Nothing sold: still holding, so clear the order and retry on the next run.
-        await updateTrade(trade, { exit_order_id: null })
-        throw new Error(`Exit not filled (${fill.status}): ${fill.message || 'no reason given'}`)
-      }
-      exitQty = fill.filledQty
-      exitPrice = fill.avgPrice || ltp
-      if (exitQty < trade.qty) note = `Partial exit: sold ${exitQty} of ${trade.qty}; check broker`
+    const broker = brokerFor(u, trade.mode)
+    // A SELL placed on an earlier run (record update failed) is reused: never sell twice.
+    let orderId = trade.exit_order_id
+    if (!orderId) {
+      orderId = await broker.placeOrder({ symbol: trade.symbol, qty: trade.qty, side: 'SELL', ref: orderRef(trade.id, 'SELL') })
+      if (orderId) await updateTrade(trade, { exit_order_id: orderId })
     }
+    const fill = await broker.confirmFill(orderId, trade.qty, ltp)
+    if (!fill.filledQty) {
+      // Nothing sold: still holding, so clear the order and retry on the next run.
+      await updateTrade(trade, { exit_order_id: null })
+      throw new Error(`Exit not filled (${fill.status}): ${fill.message || 'no reason given'}`)
+    }
+    const exitQty = fill.filledQty
+    const exitPrice = fill.avgPrice || ltp
+    if (exitQty < trade.qty) note = `Partial exit: sold ${exitQty} of ${trade.qty}; check broker`
     const pnl = round2((exitPrice - Number(trade.entry_price)) * exitQty)
     await updateTrade(trade, {
       status: 'CLOSED',
@@ -387,7 +411,7 @@ async function manageExits(u, mins) {
   const open = await listOpenTrades(u.userId)
   if (!open.length) return []
   const squareOff = mins >= AUTO_TRADE.squareOffMin
-  const prices = await u.g.getLtp([...new Set(open.map((t) => t.symbol))]).catch((err) => {
+  const prices = await getPrices(u.userId, open.map((t) => t.symbol)).catch((err) => {
     console.error('[trade] price lookup failed:', err?.message)
     return new Map()
   })
@@ -395,7 +419,7 @@ async function manageExits(u, mins) {
   const results = []
   for (let trade of open) {
     try {
-      if (trade.mode === 'live' && trade.oco_id) {
+      if (trade.oco_id) {
         const settled = await settleOco(u, trade, { cancelRemaining: squareOff })
         if (settled?.result) {
           results.push(settled.result)
@@ -529,8 +553,7 @@ export async function getTradeStatus(userId) {
   const rows = await listTrades(userId)
   // Attach the latest price and unrealized P&L to open trades.
   const symbols = [...new Set(rows.filter((t) => t.status === 'OPEN').map((t) => t.symbol))]
-  const hasCredentials = await hasGrowwCredentials(userId)
-  const prices = symbols.length && hasCredentials ? await growwFor(userId).getLtp(symbols).catch(() => new Map()) : new Map()
+  const prices = await getPrices(userId, symbols).catch(() => new Map())
   const trades = rows.map((t) => {
     const last = t.status === 'OPEN' ? prices.get(t.symbol) : null
     return last ? { ...t, last_price: last, unrealized_pnl: round2((last - Number(t.entry_price)) * Number(t.qty)) } : t
